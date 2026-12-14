@@ -7,7 +7,7 @@ BUNDLE_NAME = LCCrashCatcherPrefs
 
 LCCrashCatcherPrefs_FILES = LCCCRootListController.m
 LCCrashCatcherPrefs_FRAMEWORKS = UIKit Foundation
-LCCrashCatcherPrefs_PRIVATE_FRAMEWORKS = Preferences
+LCCrashCatcherPrefs_LDFLAGS = -Wl,-undefined,dynamic_lookup
 LCCrashCatcherPrefs_INSTALL_PATH = /Library/PreferenceBundles
 LCCrashCatcherPrefs_CFLAGS = -fobjc-arc -Wall
 
