@@ -21,13 +21,13 @@ jobs:
 
       - name: Install Theos and iOS SDKs
         run: |
-          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
-          git clone --depth=1 https://github.com/theos/sdks.git /tmp/theos-sdks
-          cp -R /tmp/theos-sdks/*.sdk "$HOME/theos/sdks/"
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "${{ runner.temp }}/theos"
+          git clone --depth=1 https://github.com/theos/sdks.git "${{ runner.temp }}/theos-sdks"
+          cp -R "${{ runner.temp }}/theos-sdks/"*.sdk "${{ runner.temp }}/theos/sdks/"
 
       - name: Build rootful .deb package
         env:
-          THEOS: ${{ env.HOME }}/theos
+          THEOS: ${{ runner.temp }}/theos
         run: |
           unset THEOS_PACKAGE_SCHEME
           make package FINALPACKAGE=1
