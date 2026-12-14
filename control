@@ -1,0 +1,9 @@
+Package: com.enderdev.lccrashcatcher
+Name: LCCrashCatcher
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Catches Objective-C exceptions and fatal POSIX signals in LiveContainer guest apps and displays crash logs on next launch.
+Maintainer: EnderDev
+Author: EnderDev
+Section: Tweaks
+Depends: mobilesubstrate

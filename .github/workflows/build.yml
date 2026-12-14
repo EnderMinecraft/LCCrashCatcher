@@ -1,0 +1,40 @@
+name: Build LCCrashCatcher
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          brew install ldid dpkg xz
+
+      - name: Install Theos and iOS SDKs
+        run: |
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth=1 https://github.com/theos/sdks.git /tmp/theos-sdks
+          cp -R /tmp/theos-sdks/*.sdk "$HOME/theos/sdks/"
+
+      - name: Build rootful .deb package
+        env:
+          THEOS: ${{ env.HOME }}/theos
+        run: |
+          unset THEOS_PACKAGE_SCHEME
+          make package FINALPACKAGE=1
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCCrashCatcher-rootful-deb
+          path: packages/*.deb
+          if-no-files-found: error
