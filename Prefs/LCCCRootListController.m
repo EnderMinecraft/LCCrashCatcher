@@ -10,11 +10,22 @@ static NSString *const kKeyCatchNSException = @"catchNSException";
 static NSString *const kKeyCatchSignals = @"catchSignals";
 static NSString *const kKeyMaxSavedLogs = @"maxSavedLogs";
 
+@protocol LCCC_PSSpecifierProtocol <NSObject>
+@optional
+- (id)propertyForKey:(NSString *)key;
+@end
+
+@interface PSListController (LCCCPrivateLoading)
+- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name target:(id)target;
+- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name target:(id)target bundle:(NSBundle *)bundle;
+@end
+
 static NSUserDefaults *lccc_prefs_defaults(void) {
     return [[NSUserDefaults alloc] initWithSuiteName:kPrefsDomain];
 }
 
 static id lccc_get_pref(NSString *key, id defaultValue) {
+    if (!key) return defaultValue;
     NSUserDefaults *defaults = lccc_prefs_defaults();
     id val = [defaults objectForKey:key];
     if (!val) {
@@ -242,6 +253,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 
 @interface LCCCRootListController ()
 @property (nonatomic, assign) NSUInteger savedLogCount;
+@property (nonatomic, strong) NSArray *loadedSpecifiers;
 @end
 
 @implementation LCCCRootListController
@@ -252,13 +264,55 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 }
 
 - (NSArray *)specifiers {
-    return @[];
+    if (!self.loadedSpecifiers) {
+        NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+        NSArray *loaded = nil;
+        if ([self respondsToSelector:@selector(loadSpecifiersFromPlistName:target:bundle:)]) {
+            loaded = [self loadSpecifiersFromPlistName:@"Root" target:self bundle:bundle];
+        }
+        if ((!loaded || loaded.count == 0) && [self respondsToSelector:@selector(loadSpecifiersFromPlistName:target:)]) {
+            loaded = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        }
+        self.loadedSpecifiers = loaded ?: @[];
+    }
+    return self.loadedSpecifiers;
+}
+
+- (id)readPreferenceValue:(id)specifier {
+    if (!specifier || ![specifier respondsToSelector:@selector(propertyForKey:)]) {
+        return nil;
+    }
+    id<LCCC_PSSpecifierProtocol> spec = (id<LCCC_PSSpecifierProtocol>)specifier;
+    NSString *key = [spec propertyForKey:@"key"];
+    id defaultVal = [spec propertyForKey:@"default"];
+    return lccc_get_pref(key, defaultVal);
+}
+
+- (void)setPreferenceValue:(id)value specifier:(id)specifier {
+    if (!specifier || ![specifier respondsToSelector:@selector(propertyForKey:)]) {
+        return;
+    }
+    id<LCCC_PSSpecifierProtocol> spec = (id<LCCC_PSSpecifierProtocol>)specifier;
+    NSString *key = [spec propertyForKey:@"key"];
+    lccc_set_pref(key, value);
+}
+
+- (void)viewLogsAction {
+    LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [self.navigationController pushViewController:logsVC animated:YES];
+}
+
+- (void)clearLogsAction {
+    [self clearAllLogs];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"LCCrashCatcher";
     self.savedLogCount = lccc_sorted_log_files().count;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    [self.tableView reloadData];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
