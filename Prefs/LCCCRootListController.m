@@ -15,11 +15,6 @@ static NSString *const kKeyMaxSavedLogs = @"maxSavedLogs";
 - (id)propertyForKey:(NSString *)key;
 @end
 
-@interface PSListController (LCCCPrivateLoading)
-- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name target:(id)target;
-- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name target:(id)target bundle:(NSBundle *)bundle;
-@end
-
 static NSUserDefaults *lccc_prefs_defaults(void) {
     return [[NSUserDefaults alloc] initWithSuiteName:kPrefsDomain];
 }
@@ -69,41 +64,6 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
         NSDate *dateB = attrB[NSFileModificationDate] ?: [NSDate distantPast];
         return [dateB compare:dateA];
     }];
-}
-
-
-static void lccc_debug_log(NSString *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
-    va_end(args);
-
-    NSLog(@"[LCCrashCatcherPrefs] %@", msg);
-
-    NSString *line = [NSString stringWithFormat:@"[%@] %@\n", [NSDate date], msg];
-    NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-    if (!data) return;
-
-    NSString *docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSArray<NSString *> *paths = @[
-        [kSavedLogsDir stringByAppendingPathComponent:@"prefs_debug.log"],
-        docsDir ? [docsDir stringByAppendingPathComponent:@"lccc_prefs_debug.log"] : @""
-    ];
-
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *path in paths) {
-        if (path.length == 0) continue;
-        NSString *dir = [path stringByDeletingLastPathComponent];
-        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-        if (![fm fileExistsAtPath:path]) {
-            [data writeToFile:path atomically:YES];
-        } else {
-            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-            [fh seekToEndOfFile];
-            [fh writeData:data];
-            [fh closeFile];
-        }
-    }
 }
 
 #pragma mark - Crash Log Detail Controller
@@ -293,23 +253,118 @@ static void lccc_debug_log(NSString *fmt, ...) {
 
 @end
 
-#pragma mark - Root Settings Controller
+#pragma mark - Standalone Table Adapter (Isolates from PSListController)
+
+@class LCCCRootListController;
+
+@interface LCCCTableAdapter : NSObject <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, weak) LCCCRootListController *owner;
+@property (nonatomic, assign) NSUInteger savedLogCount;
+@end
 
 @interface LCCCRootListController ()
 @property (nonatomic, strong) UITableView *lcccTableView;
-@property (nonatomic, assign) NSUInteger savedLogCount;
-@property (nonatomic, strong) NSArray *loadedSpecifiers;
+@property (nonatomic, strong) LCCCTableAdapter *tableAdapter;
+- (UISwitch *)makeSwitchWithTag:(NSInteger)tag key:(NSString *)key defaultOn:(BOOL)defaultOn;
+- (void)presentMaxLogsPicker;
+- (void)viewLogsAction;
+- (void)clearLogsAction;
 @end
+
+@implementation LCCCTableAdapter
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return 2;
+        case 1: return 3;
+        case 2: return 2;
+        default: return 0;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return @"General";
+        case 1: return @"Capture Scope";
+        case 2: return @"Crash Logs";
+        default: return nil;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) {
+        return @"Preferences reload automatically when a guest app becomes active.";
+    }
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    LCCCRootListController *owner = self.owner;
+
+    if (indexPath.section == 0) {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"Enable Crash Catching";
+            cell.accessoryView = [owner makeSwitchWithTag:1 key:kKeyEnabled defaultOn:YES];
+        } else {
+            cell.textLabel.text = @"Show Viewer on Next Launch";
+            cell.accessoryView = [owner makeSwitchWithTag:2 key:kKeyShowAlert defaultOn:YES];
+        }
+    } else if (indexPath.section == 1) {
+        if (indexPath.row == 0) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Catch NSException";
+            cell.accessoryView = [owner makeSwitchWithTag:3 key:kKeyCatchNSException defaultOn:YES];
+        } else if (indexPath.row == 1) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Catch Fatal Signals";
+            cell.accessoryView = [owner makeSwitchWithTag:4 key:kKeyCatchSignals defaultOn:YES];
+        } else {
+            NSInteger maxLogs = [lccc_get_pref(kKeyMaxSavedLogs, @20) integerValue];
+            cell.textLabel.text = @"Max Saved Logs";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld", (long)maxLogs];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+    } else if (indexPath.section == 2) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"View Saved Crash Logs";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.savedLogCount];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = @"Clear Saved Crash Logs";
+            cell.textLabel.textColor = [UIColor systemRedColor];
+        }
+    }
+
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    LCCCRootListController *owner = self.owner;
+
+    if (indexPath.section == 1 && indexPath.row == 2) {
+        [owner presentMaxLogsPicker];
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
+        [owner viewLogsAction];
+    } else if (indexPath.section == 2 && indexPath.row == 1) {
+        [owner clearLogsAction];
+    }
+}
+
+@end
+
+#pragma mark - Root Settings Controller
 
 @implementation LCCCRootListController
 
-+ (void)load {
-    lccc_debug_log(@"+load called; superclass=%@; bundle=%@", NSStringFromClass([self superclass]), [NSBundle bundleForClass:self].bundlePath);
-}
-
 - (instancetype)init {
     self = [super init];
-    lccc_debug_log(@"-init called; self=%@ superclass=%@", self, NSStringFromClass([self superclass]));
     return self;
 }
 
@@ -342,20 +397,37 @@ static void lccc_debug_log(NSString *fmt, ...) {
 }
 
 - (void)clearLogsAction {
-    [self clearAllLogs];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:kSavedLogsDir error:nil];
+    for (NSString *file in files) {
+        [fm removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:file] error:nil];
+    }
+    self.tableAdapter.savedLogCount = 0;
+    [self.lcccTableView reloadData];
+
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Logs Cleared"
+                                                                   message:@"All saved crash logs have been removed."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"LCCrashCatcher";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
-    self.savedLogCount = lccc_sorted_log_files().count;
+
+    if (!self.tableAdapter) {
+        self.tableAdapter = [[LCCCTableAdapter alloc] init];
+        self.tableAdapter.owner = self;
+    }
+    self.tableAdapter.savedLogCount = lccc_sorted_log_files().count;
 
     if (!self.lcccTableView) {
         self.lcccTableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
         self.lcccTableView.translatesAutoresizingMaskIntoConstraints = NO;
-        self.lcccTableView.dataSource = self;
-        self.lcccTableView.delegate = self;
+        self.lcccTableView.dataSource = self.tableAdapter;
+        self.lcccTableView.delegate = self.tableAdapter;
         [self.view addSubview:self.lcccTableView];
 
         [NSLayoutConstraint activateConstraints:@[
@@ -368,14 +440,12 @@ static void lccc_debug_log(NSString *fmt, ...) {
 
     [self.view bringSubviewToFront:self.lcccTableView];
     [self.lcccTableView reloadData];
-    lccc_debug_log(@"-viewDidLoad view=%@ frame=%@ table=%@ logs=%lu", self.view, NSStringFromCGRect(self.view.bounds), self.lcccTableView, (unsigned long)self.savedLogCount);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    self.savedLogCount = lccc_sorted_log_files().count;
+    self.tableAdapter.savedLogCount = lccc_sorted_log_files().count;
     [self.lcccTableView reloadData];
-    lccc_debug_log(@"-viewWillAppear frame=%@ nav=%@ logs=%lu", NSStringFromCGRect(self.view.bounds), self.navigationController, (unsigned long)self.savedLogCount);
 }
 
 - (UISwitch *)makeSwitchWithTag:(NSInteger)tag key:(NSString *)key defaultOn:(BOOL)defaultOn {
@@ -416,115 +486,6 @@ static void lccc_debug_log(NSString *fmt, ...) {
     sheet.popoverPresentationController.sourceView = self.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
     [self presentViewController:sheet animated:YES completion:nil];
-}
-
-- (void)clearAllLogs {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:kSavedLogsDir error:nil];
-    for (NSString *file in files) {
-        [fm removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:file] error:nil];
-    }
-    self.savedLogCount = 0;
-    [self.lcccTableView reloadData];
-
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Logs Cleared"
-                                                                   message:@"All saved crash logs have been removed."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-#pragma mark - UITableViewDataSource
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    if (tableView != self.lcccTableView) return 0;
-    return 3;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (tableView != self.lcccTableView) return 0;
-    switch (section) {
-        case 0: return 2;
-        case 1: return 3;
-        case 2: return 2;
-        default: return 0;
-    }
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (tableView != self.lcccTableView) return nil;
-    switch (section) {
-        case 0: return @"General";
-        case 1: return @"Capture Scope";
-        case 2: return @"Crash Logs";
-        default: return nil;
-    }
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (tableView != self.lcccTableView) return nil;
-    if (section == 0) {
-        return @"Preferences reload automatically when a guest app becomes active.";
-    }
-    return nil;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (tableView != self.lcccTableView) return [[UITableViewCell alloc] init];
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-
-    if (indexPath.section == 0) {
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        if (indexPath.row == 0) {
-            cell.textLabel.text = @"Enable Crash Catching";
-            cell.accessoryView = [self makeSwitchWithTag:1 key:kKeyEnabled defaultOn:YES];
-        } else {
-            cell.textLabel.text = @"Show Viewer on Next Launch";
-            cell.accessoryView = [self makeSwitchWithTag:2 key:kKeyShowAlert defaultOn:YES];
-        }
-    } else if (indexPath.section == 1) {
-        if (indexPath.row == 0) {
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"Catch NSException";
-            cell.accessoryView = [self makeSwitchWithTag:3 key:kKeyCatchNSException defaultOn:YES];
-        } else if (indexPath.row == 1) {
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"Catch Fatal Signals";
-            cell.accessoryView = [self makeSwitchWithTag:4 key:kKeyCatchSignals defaultOn:YES];
-        } else {
-            NSInteger maxLogs = [lccc_get_pref(kKeyMaxSavedLogs, @20) integerValue];
-            cell.textLabel.text = @"Max Saved Logs";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld", (long)maxLogs];
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        }
-    } else if (indexPath.section == 2) {
-        if (indexPath.row == 0) {
-            cell.textLabel.text = @"View Saved Crash Logs";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.savedLogCount];
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else {
-            cell.textLabel.text = @"Clear Saved Crash Logs";
-            cell.textLabel.textColor = [UIColor systemRedColor];
-        }
-    }
-
-    return cell;
-}
-
-#pragma mark - UITableViewDelegate
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (tableView != self.lcccTableView) return;
-
-    if (indexPath.section == 1 && indexPath.row == 2) {
-        [self presentMaxLogsPicker];
-    } else if (indexPath.section == 2 && indexPath.row == 0) {
-        LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] init];
-        [self.navigationController pushViewController:logsVC animated:YES];
-    } else if (indexPath.section == 2 && indexPath.row == 1) {
-        [self clearAllLogs];
-    }
 }
 
 @end
