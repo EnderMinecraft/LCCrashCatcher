@@ -272,6 +272,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (tableView != self.lcccTableView) return;
     if (self.logFiles.count == 0) return;
     LCCCLogDetailController *detail = [[LCCCLogDetailController alloc] init];
     detail.filePath = [kSavedLogsDir stringByAppendingPathComponent:self.logFiles[indexPath.row]];
@@ -314,19 +315,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 }
 
 - (NSArray *)specifiers {
-    if (!self.loadedSpecifiers) {
-        NSBundle *bundle = [NSBundle bundleForClass:[self class]];
-        NSArray *loaded = nil;
-        if ([self respondsToSelector:@selector(loadSpecifiersFromPlistName:target:bundle:)]) {
-            loaded = [self loadSpecifiersFromPlistName:@"Root" target:self bundle:bundle];
-        }
-        if ((!loaded || loaded.count == 0) && [self respondsToSelector:@selector(loadSpecifiersFromPlistName:target:)]) {
-            loaded = [self loadSpecifiersFromPlistName:@"Root" target:self];
-        }
-        self.loadedSpecifiers = loaded ?: @[];
-        lccc_debug_log(@"-specifiers count=%lu bundle=%@", (unsigned long)self.loadedSpecifiers.count, bundle.bundlePath);
-    }
-    return self.loadedSpecifiers;
+    return @[];
 }
 
 - (id)readPreferenceValue:(id)specifier {
@@ -378,6 +367,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
         ]];
     }
 
+    [self.view bringSubviewToFront:self.lcccTableView];
     [self.lcccTableView reloadData];
     lccc_debug_log(@"-viewDidLoad view=%@ frame=%@ table=%@ logs=%lu", self.view, NSStringFromCGRect(self.view.bounds), self.lcccTableView, (unsigned long)self.savedLogCount);
 }
@@ -448,10 +438,12 @@ static void lccc_debug_log(NSString *fmt, ...) {
 #pragma mark - UITableViewDataSource
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if (tableView != self.lcccTableView) return 0;
     return 3;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (tableView != self.lcccTableView) return 0;
     switch (section) {
         case 0: return 2;
         case 1: return 3;
@@ -461,6 +453,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (tableView != self.lcccTableView) return nil;
     switch (section) {
         case 0: return @"General";
         case 1: return @"Capture Scope";
@@ -470,6 +463,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (tableView != self.lcccTableView) return nil;
     if (section == 0) {
         return @"Preferences reload automatically when a guest app becomes active.";
     }
@@ -477,6 +471,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView != self.lcccTableView) return [[UITableViewCell alloc] init];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
 
     if (indexPath.section == 0) {
