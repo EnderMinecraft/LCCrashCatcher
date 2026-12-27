@@ -27,13 +27,27 @@ jobs:
           CI: "1"
         run: |
           git clone --recursive --depth=1 https://github.com/theos/theos.git "$THEOS"
-          mkdir -p "$THEOS/toolchain/linux/iphone" "$THEOS/sdks"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
 
           # Install Theos Linux iOS toolchain (clang + cctools + ldid)
           TOOLCHAIN_URL="https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz"
           curl -fSL "$TOOLCHAIN_URL" -o /tmp/iOSToolchain.tar.xz
-          tar -xf /tmp/iOSToolchain.tar.xz -C "$THEOS/toolchain/linux/iphone" --strip-components=1
+          tar -xf /tmp/iOSToolchain.tar.xz -C "$THEOS/toolchain"
           rm -f /tmp/iOSToolchain.tar.xz
+
+          # Handle either linux/iphone/* or iphone/* tarball layout cleanly
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/clang" ]; then
+            echo "Unexpected toolchain layout:"
+            find "$THEOS/toolchain" -maxdepth 4 -name clang
+            if [ -x "$THEOS/toolchain/iphone/bin/clang" ]; then
+              mkdir -p "$THEOS/toolchain/linux"
+              mv "$THEOS/toolchain/iphone" "$THEOS/toolchain/linux/iphone"
+            elif [ -x "$THEOS/toolchain/bin/clang" ]; then
+              mkdir -p "$THEOS/toolchain/linux/iphone"
+              mv "$THEOS/toolchain/"* "$THEOS/toolchain/linux/iphone/" 2>/dev/null || true
+            fi
+          fi
+          test -x "$THEOS/toolchain/linux/iphone/bin/clang"
 
           # Install patched iOS SDKs
           git clone --depth=1 https://github.com/theos/sdks.git /tmp/theos-sdks
