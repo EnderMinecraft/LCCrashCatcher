@@ -1,4 +1,4 @@
-#import "LCCCRootListController.h"
+mport "LCCCRootListController.h"
 
 static NSString *const kPrefsDomain = @"com.enderdev.lccrashcatcher";
 static NSString *const kPrefsPlistPath = @"/var/mobile/Library/Preferences/com.enderdev.lccrashcatcher.plist";
@@ -272,7 +272,6 @@ static void lccc_debug_log(NSString *fmt, ...) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (tableView != self.lcccTableView) return;
     if (self.logFiles.count == 0) return;
     LCCCLogDetailController *detail = [[LCCCLogDetailController alloc] init];
     detail.filePath = [kSavedLogsDir stringByAppendingPathComponent:self.logFiles[indexPath.row]];
@@ -516,6 +515,7 @@ static void lccc_debug_log(NSString *fmt, ...) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (tableView != self.lcccTableView) return;
 
     if (indexPath.section == 1 && indexPath.row == 2) {
         [self presentMaxLogsPicker];
