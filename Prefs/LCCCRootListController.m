@@ -147,7 +147,8 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 
 #pragma mark - Saved Logs List Controller
 
-@interface LCCCLogsListController : UITableViewController
+@interface LCCCLogsListController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *logsTableView;
 @property (nonatomic, strong) NSMutableArray<NSString *> *logFiles;
 @end
 
@@ -156,11 +157,19 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Saved Crash Logs";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Clear"
         style:UIBarButtonItemStylePlain
         target:self
         action:@selector(confirmClearAll)];
+
+    self.logsTableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    self.logsTableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.logsTableView.dataSource = self;
+    self.logsTableView.delegate = self;
+    [self.view addSubview:self.logsTableView];
+
     [self reloadLogs];
 }
 
@@ -171,7 +180,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 
 - (void)reloadLogs {
     self.logFiles = [lccc_sorted_log_files() mutableCopy];
-    [self.tableView reloadData];
+    [self.logsTableView reloadData];
 }
 
 - (void)confirmClearAll {
@@ -243,7 +252,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
         NSString *name = self.logFiles[indexPath.row];
         [[NSFileManager defaultManager] removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:name] error:nil];
         [self.logFiles removeObjectAtIndex:indexPath.row];
-        [self.tableView reloadData];
+        [self.logsTableView reloadData];
     }
 }
 
@@ -252,6 +261,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 #pragma mark - Root Settings Controller
 
 @interface LCCCRootListController ()
+@property (nonatomic, strong) UITableView *lcccTableView;
 @property (nonatomic, assign) NSUInteger savedLogCount;
 @property (nonatomic, strong) NSArray *loadedSpecifiers;
 @end
@@ -259,7 +269,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 @implementation LCCCRootListController
 
 - (instancetype)init {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    self = [super init];
     return self;
 }
 
@@ -298,7 +308,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 }
 
 - (void)viewLogsAction {
-    LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] init];
     [self.navigationController pushViewController:logsVC animated:YES];
 }
 
@@ -309,16 +319,31 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"LCCrashCatcher";
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.savedLogCount = lccc_sorted_log_files().count;
-    self.tableView.dataSource = self;
-    self.tableView.delegate = self;
-    [self.tableView reloadData];
+
+    if (!self.lcccTableView) {
+        self.lcccTableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+        self.lcccTableView.translatesAutoresizingMaskIntoConstraints = NO;
+        self.lcccTableView.dataSource = self;
+        self.lcccTableView.delegate = self;
+        [self.view addSubview:self.lcccTableView];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [self.lcccTableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+            [self.lcccTableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [self.lcccTableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [self.lcccTableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+        ]];
+    }
+
+    [self.lcccTableView reloadData];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.savedLogCount = lccc_sorted_log_files().count;
-    [self.tableView reloadData];
+    [self.lcccTableView reloadData];
 }
 
 - (UISwitch *)makeSwitchWithTag:(NSInteger)tag key:(NSString *)key defaultOn:(BOOL)defaultOn {
@@ -352,7 +377,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
         NSString *title = [NSString stringWithFormat:@"%@ Logs", num];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             lccc_set_pref(kKeyMaxSavedLogs, num);
-            [self.tableView reloadData];
+            [self.lcccTableView reloadData];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -368,7 +393,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
         [fm removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:file] error:nil];
     }
     self.savedLogCount = 0;
-    [self.tableView reloadData];
+    [self.lcccTableView reloadData];
 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Logs Cleared"
                                                                    message:@"All saved crash logs have been removed."
@@ -457,7 +482,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
     if (indexPath.section == 1 && indexPath.row == 2) {
         [self presentMaxLogsPicker];
     } else if (indexPath.section == 2 && indexPath.row == 0) {
-        LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] init];
         [self.navigationController pushViewController:logsVC animated:YES];
     } else if (indexPath.section == 2 && indexPath.row == 1) {
         [self clearAllLogs];
