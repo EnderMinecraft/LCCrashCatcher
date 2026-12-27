@@ -71,6 +71,41 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
     }];
 }
 
+
+static void lccc_debug_log(NSString *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+
+    NSLog(@"[LCCrashCatcherPrefs] %@", msg);
+
+    NSString *line = [NSString stringWithFormat:@"[%@] %@\n", [NSDate date], msg];
+    NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) return;
+
+    NSString *docsDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSArray<NSString *> *paths = @[
+        [kSavedLogsDir stringByAppendingPathComponent:@"prefs_debug.log"],
+        docsDir ? [docsDir stringByAppendingPathComponent:@"lccc_prefs_debug.log"] : @""
+    ];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in paths) {
+        if (path.length == 0) continue;
+        NSString *dir = [path stringByDeletingLastPathComponent];
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        if (![fm fileExistsAtPath:path]) {
+            [data writeToFile:path atomically:YES];
+        } else {
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            [fh seekToEndOfFile];
+            [fh writeData:data];
+            [fh closeFile];
+        }
+    }
+}
+
 #pragma mark - Crash Log Detail Controller
 
 @interface LCCCLogDetailController : UIViewController
@@ -268,8 +303,13 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
 
 @implementation LCCCRootListController
 
++ (void)load {
+    lccc_debug_log(@"+load called; superclass=%@; bundle=%@", NSStringFromClass([self superclass]), [NSBundle bundleForClass:self].bundlePath);
+}
+
 - (instancetype)init {
     self = [super init];
+    lccc_debug_log(@"-init called; self=%@ superclass=%@", self, NSStringFromClass([self superclass]));
     return self;
 }
 
@@ -284,6 +324,7 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
             loaded = [self loadSpecifiersFromPlistName:@"Root" target:self];
         }
         self.loadedSpecifiers = loaded ?: @[];
+        lccc_debug_log(@"-specifiers count=%lu bundle=%@", (unsigned long)self.loadedSpecifiers.count, bundle.bundlePath);
     }
     return self.loadedSpecifiers;
 }
@@ -338,12 +379,14 @@ static NSArray<NSString *> *lccc_sorted_log_files(void) {
     }
 
     [self.lcccTableView reloadData];
+    lccc_debug_log(@"-viewDidLoad view=%@ frame=%@ table=%@ logs=%lu", self.view, NSStringFromCGRect(self.view.bounds), self.lcccTableView, (unsigned long)self.savedLogCount);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.savedLogCount = lccc_sorted_log_files().count;
     [self.lcccTableView reloadData];
+    lccc_debug_log(@"-viewWillAppear frame=%@ nav=%@ logs=%lu", NSStringFromCGRect(self.view.bounds), self.navigationController, (unsigned long)self.savedLogCount);
 }
 
 - (UISwitch *)makeSwitchWithTag:(NSInteger)tag key:(NSString *)key defaultOn:(BOOL)defaultOn {
