@@ -1,4 +1,4 @@
-mport "LCCCRootListController.h"
+#import "LCCCRootListController.h"
 
 static NSString *const kPrefsDomain = @"com.enderdev.lccrashcatcher";
 static NSString *const kPrefsPlistPath = @"/var/mobile/Library/Preferences/com.enderdev.lccrashcatcher.plist";
