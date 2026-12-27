@@ -435,7 +435,8 @@ static void lccc_process_pending_crash(void) {
     [logText writeToFile:destPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
     lccc_prune_old_logs(kSavedLogsDir);
 
-    if (!g_showAlertOnNextLaunch) return;
+    NSString *lowerBundle = bundleID.lowercaseString ?: @"";
+    if (!g_showAlertOnNextLaunch || [lowerBundle containsString:@"tweaksettings"]) return;
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIWindow *window = lccc_find_key_window();

@@ -1,10 +1,70 @@
 #import "LCCCRootListController.h"
 
 static NSString *const kPrefsDomain = @"com.enderdev.lccrashcatcher";
+static NSString *const kPrefsPlistPath = @"/var/mobile/Library/Preferences/com.enderdev.lccrashcatcher.plist";
 static NSString *const kSavedLogsDir = @"/var/mobile/Library/Logs/LCCrashCatcher";
+
+static NSString *const kKeyEnabled = @"enabled";
+static NSString *const kKeyShowAlert = @"showAlertOnNextLaunch";
+static NSString *const kKeyCatchNSException = @"catchNSException";
+static NSString *const kKeyCatchSignals = @"catchSignals";
+static NSString *const kKeyMaxSavedLogs = @"maxSavedLogs";
+
+static NSUserDefaults *lccc_prefs_defaults(void) {
+    return [[NSUserDefaults alloc] initWithSuiteName:kPrefsDomain];
+}
+
+static id lccc_get_pref(NSString *key, id defaultValue) {
+    NSUserDefaults *defaults = lccc_prefs_defaults();
+    id val = [defaults objectForKey:key];
+    if (!val) {
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:kPrefsPlistPath];
+        val = dict[key];
+    }
+    return val ?: defaultValue;
+}
+
+static void lccc_set_pref(NSString *key, id value) {
+    if (!key) return;
+    NSUserDefaults *defaults = lccc_prefs_defaults();
+    if (value) {
+        [defaults setObject:value forKey:key];
+    } else {
+        [defaults removeObjectForKey:key];
+    }
+    [defaults synchronize];
+
+    NSMutableDictionary *dict = [[NSDictionary dictionaryWithContentsOfFile:kPrefsPlistPath] mutableCopy];
+    if (!dict) {
+        dict = [NSMutableDictionary dictionary];
+    }
+    if (value) {
+        dict[key] = value;
+    } else {
+        [dict removeObjectForKey:key];
+    }
+    NSString *dir = [kPrefsPlistPath stringByDeletingLastPathComponent];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    [dict writeToFile:kPrefsPlistPath atomically:YES];
+}
+
+static NSArray<NSString *> *lccc_sorted_log_files(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:kSavedLogsDir error:nil] ?: @[];
+    return [files sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSDictionary *attrA = [fm attributesOfItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:a] error:nil];
+        NSDictionary *attrB = [fm attributesOfItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:b] error:nil];
+        NSDate *dateA = attrA[NSFileModificationDate] ?: [NSDate distantPast];
+        NSDate *dateB = attrB[NSFileModificationDate] ?: [NSDate distantPast];
+        return [dateB compare:dateA];
+    }];
+}
+
+#pragma mark - Crash Log Detail Controller
 
 @interface LCCCLogDetailController : UIViewController
 @property (nonatomic, copy) NSString *filePath;
+@property (nonatomic, copy) NSString *logContent;
 @end
 
 @implementation LCCCLogDetailController
@@ -14,11 +74,22 @@ static NSString *const kSavedLogsDir = @"/var/mobile/Library/Logs/LCCrashCatcher
     self.title = self.filePath.lastPathComponent ?: @"Crash Log";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+    self.logContent = [NSString stringWithContentsOfFile:self.filePath
+                                                encoding:NSUTF8StringEncoding
+                                                   error:nil] ?: @"Unable to read log file.";
+
+    UIBarButtonItem *copyItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Copy"
         style:UIBarButtonItemStylePlain
         target:self
         action:@selector(copyLog)];
+
+    UIBarButtonItem *shareItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemAction
+        target:self
+        action:@selector(shareLog:)];
+
+    self.navigationItem.rightBarButtonItems = @[shareItem, copyItem];
 
     UITextView *textView = [[UITextView alloc] initWithFrame:CGRectZero];
     textView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -26,27 +97,47 @@ static NSString *const kSavedLogsDir = @"/var/mobile/Library/Logs/LCCrashCatcher
     textView.font = [UIFont monospacedSystemFontOfSize:12.0 weight:UIFontWeightRegular];
     textView.textColor = [UIColor labelColor];
     textView.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    textView.text = [NSString stringWithContentsOfFile:self.filePath encoding:NSUTF8StringEncoding error:nil] ?: @"Unable to read log file.";
+    textView.layer.cornerRadius = 10.0;
+    textView.textContainerInset = UIEdgeInsetsMake(12.0, 10.0, 12.0, 10.0);
+    textView.text = self.logContent;
 
     [self.view addSubview:textView];
     UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [textView.topAnchor constraintEqualToAnchor:guide.topAnchor],
-        [textView.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
-        [textView.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
-        [textView.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor]
+        [textView.topAnchor constraintEqualToAnchor:guide.topAnchor constant:12.0],
+        [textView.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:12.0],
+        [textView.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-12.0],
+        [textView.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-12.0]
     ]];
 }
 
 - (void)copyLog {
-    NSString *text = [NSString stringWithContentsOfFile:self.filePath encoding:NSUTF8StringEncoding error:nil] ?: @"";
-    [UIPasteboard generalPasteboard].string = text;
+    [UIPasteboard generalPasteboard].string = self.logContent ?: @"";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copied"
+                                                                   message:@"Crash log copied to clipboard."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)shareLog:(UIBarButtonItem *)sender {
+    NSMutableArray *items = [NSMutableArray array];
+    if (self.filePath && [[NSFileManager defaultManager] fileExistsAtPath:self.filePath]) {
+        [items addObject:[NSURL fileURLWithPath:self.filePath]];
+    } else if (self.logContent) {
+        [items addObject:self.logContent];
+    }
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];
+    vc.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:vc animated:YES completion:nil];
 }
 
 @end
 
+#pragma mark - Saved Logs List Controller
+
 @interface LCCCLogsListController : UITableViewController
-@property (nonatomic, strong) NSArray<NSString *> *logFiles;
+@property (nonatomic, strong) NSMutableArray<NSString *> *logFiles;
 @end
 
 @implementation LCCCLogsListController
@@ -54,89 +145,269 @@ static NSString *const kSavedLogsDir = @"/var/mobile/Library/Logs/LCCrashCatcher
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Saved Crash Logs";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"Clear"
+        style:UIBarButtonItemStylePlain
+        target:self
+        action:@selector(confirmClearAll)];
+    [self reloadLogs];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
     [self reloadLogs];
 }
 
 - (void)reloadLogs {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:kSavedLogsDir error:nil] ?: @[];
-    self.logFiles = [files sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return [b compare:a];
-    }];
+    self.logFiles = [lccc_sorted_log_files() mutableCopy];
     [self.tableView reloadData];
 }
 
+- (void)confirmClearAll {
+    if (self.logFiles.count == 0) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Clear All Logs?"
+                                                                   message:@"This removes all saved crash reports."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSString *file in self.logFiles) {
+            [fm removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:file] error:nil];
+        }
+        [self reloadLogs];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.logFiles.count;
+    return MAX(1, (NSInteger)self.logFiles.count);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.logFiles.count == 0) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"EmptyCell"];
+        cell.textLabel.text = @"No crash logs saved yet.";
+        cell.textLabel.textColor = [UIColor secondaryLabelColor];
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+
     static NSString *cellID = @"LogCell";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellID];
     if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:cellID];
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:cellID];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    cell.textLabel.text = self.logFiles[indexPath.row];
-    cell.textLabel.font = [UIFont systemFontOfSize:14.0];
+    NSString *name = self.logFiles[indexPath.row];
+    NSString *fullPath = [kSavedLogsDir stringByAppendingPathComponent:name];
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:fullPath error:nil];
+    NSDate *modDate = attrs[NSFileModificationDate];
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.dateStyle = NSDateFormatterMediumStyle;
+    fmt.timeStyle = NSDateFormatterShortStyle;
+
+    cell.textLabel.text = name;
+    cell.textLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
     cell.textLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    cell.detailTextLabel.text = modDate ? [fmt stringFromDate:modDate] : @"";
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.logFiles.count == 0) return;
     LCCCLogDetailController *detail = [[LCCCLogDetailController alloc] init];
     detail.filePath = [kSavedLogsDir stringByAppendingPathComponent:self.logFiles[indexPath.row]];
     [self.navigationController pushViewController:detail animated:YES];
 }
 
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return self.logFiles.count > 0;
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (editingStyle == UITableViewCellEditingStyleDelete && indexPath.row < (NSInteger)self.logFiles.count) {
+        NSString *name = self.logFiles[indexPath.row];
+        [[NSFileManager defaultManager] removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:name] error:nil];
+        [self.logFiles removeObjectAtIndex:indexPath.row];
+        [self.tableView reloadData];
+    }
+}
+
 @end
 
+#pragma mark - Root Settings Controller
+
 @interface LCCCRootListController ()
-@property (nonatomic, strong) NSArray *cachedSpecifiers;
+@property (nonatomic, assign) NSUInteger savedLogCount;
 @end
 
 @implementation LCCCRootListController
 
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    return self;
+}
+
 - (NSArray *)specifiers {
-    if (!self.cachedSpecifiers) {
-        self.cachedSpecifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+    return @[];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"LCCrashCatcher";
+    self.savedLogCount = lccc_sorted_log_files().count;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.savedLogCount = lccc_sorted_log_files().count;
+    [self.tableView reloadData];
+}
+
+- (UISwitch *)makeSwitchWithTag:(NSInteger)tag key:(NSString *)key defaultOn:(BOOL)defaultOn {
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
+    sw.tag = tag;
+    sw.on = [lccc_get_pref(key, @(defaultOn)) boolValue];
+    [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+    return sw;
+}
+
+- (void)switchChanged:(UISwitch *)sender {
+    NSString *key = nil;
+    switch (sender.tag) {
+        case 1: key = kKeyEnabled; break;
+        case 2: key = kKeyShowAlert; break;
+        case 3: key = kKeyCatchNSException; break;
+        case 4: key = kKeyCatchSignals; break;
+        default: break;
     }
-    return self.cachedSpecifiers;
+    if (key) {
+        lccc_set_pref(key, @(sender.on));
+    }
 }
 
-- (id)readPreferenceValue:(PSSpecifier *)specifier {
-    NSString *key = [specifier propertyForKey:@"key"];
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsDomain];
-    id value = [defaults objectForKey:key];
-    return value ?: [specifier propertyForKey:@"default"];
+- (void)presentMaxLogsPicker {
+    NSArray<NSNumber *> *choices = @[@5, @10, @20, @50];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Max Saved Logs"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *num in choices) {
+        NSString *title = [NSString stringWithFormat:@"%@ Logs", num];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            lccc_set_pref(kKeyMaxSavedLogs, num);
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    NSString *key = [specifier propertyForKey:@"key"];
-    if (!key) return;
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsDomain];
-    [defaults setObject:value forKey:key];
-    [defaults synchronize];
-}
-
-- (void)viewLogsAction {
-    LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    [self.navigationController pushViewController:logsVC animated:YES];
-}
-
-- (void)clearLogsAction {
+- (void)clearAllLogs {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:kSavedLogsDir error:nil];
     for (NSString *file in files) {
         [fm removeItemAtPath:[kSavedLogsDir stringByAppendingPathComponent:file] error:nil];
     }
+    self.savedLogCount = 0;
+    [self.tableView reloadData];
 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Logs Cleared"
                                                                    message:@"All saved crash logs have been removed."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - UITableViewDataSource
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return 2;
+        case 1: return 3;
+        case 2: return 2;
+        default: return 0;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return @"General";
+        case 1: return @"Capture Scope";
+        case 2: return @"Crash Logs";
+        default: return nil;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) {
+        return @"Preferences reload automatically when a guest app becomes active.";
+    }
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+
+    if (indexPath.section == 0) {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"Enable Crash Catching";
+            cell.accessoryView = [self makeSwitchWithTag:1 key:kKeyEnabled defaultOn:YES];
+        } else {
+            cell.textLabel.text = @"Show Viewer on Next Launch";
+            cell.accessoryView = [self makeSwitchWithTag:2 key:kKeyShowAlert defaultOn:YES];
+        }
+    } else if (indexPath.section == 1) {
+        if (indexPath.row == 0) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Catch NSException";
+            cell.accessoryView = [self makeSwitchWithTag:3 key:kKeyCatchNSException defaultOn:YES];
+        } else if (indexPath.row == 1) {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.textLabel.text = @"Catch Fatal Signals";
+            cell.accessoryView = [self makeSwitchWithTag:4 key:kKeyCatchSignals defaultOn:YES];
+        } else {
+            NSInteger maxLogs = [lccc_get_pref(kKeyMaxSavedLogs, @20) integerValue];
+            cell.textLabel.text = @"Max Saved Logs";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld", (long)maxLogs];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+    } else if (indexPath.section == 2) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"View Saved Crash Logs";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.savedLogCount];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = @"Clear Saved Crash Logs";
+            cell.textLabel.textColor = [UIColor systemRedColor];
+        }
+    }
+
+    return cell;
+}
+
+#pragma mark - UITableViewDelegate
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+
+    if (indexPath.section == 1 && indexPath.row == 2) {
+        [self presentMaxLogsPicker];
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
+        LCCCLogsListController *logsVC = [[LCCCLogsListController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        [self.navigationController pushViewController:logsVC animated:YES];
+    } else if (indexPath.section == 2 && indexPath.row == 1) {
+        [self clearAllLogs];
+    }
 }
 
 @end
