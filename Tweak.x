@@ -9,6 +9,11 @@
 #import <string.h>
 #import <unistd.h>
 
+@interface NSUserDefaults (LCCCLiveContainerPrivate)
++ (NSString *)lcAppGroupPath;
++ (bool)isSharedApp;
+@end
+
 static NSString *const kPrefsDomain = @"com.enderdev.lccrashcatcher";
 static NSString *const kPrefsPlistPath = @"/var/mobile/Library/Preferences/com.enderdev.lccrashcatcher.plist";
 static NSString *const kSavedLogsDir = @"/var/mobile/Library/Logs/LCCrashCatcher";
@@ -38,6 +43,38 @@ static struct sigaction g_prevSigTrap;
 static const int kHandledSignals[] = {
     SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP
 };
+
+#pragma mark - Shared Logs Path (LiveContainer + Jailbreak)
+
+static NSString *lccc_resolved_logs_dir(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    const char *lcHomeC = getenv("LC_HOME_PATH");
+    NSString *privateTweaks = lcHomeC
+        ? [[NSString stringWithUTF8String:lcHomeC] stringByAppendingPathComponent:@"Documents/Tweaks"]
+        : nil;
+
+    NSString *sharedTweaks = nil;
+    if ([NSUserDefaults respondsToSelector:@selector(lcAppGroupPath)]) {
+        NSString *groupPath = [NSUserDefaults lcAppGroupPath];
+        if (groupPath.length > 0) {
+            sharedTweaks = [groupPath stringByAppendingPathComponent:@"LiveContainer/Tweaks"];
+        }
+    }
+
+    NSString *tweaksRoot = nil;
+    if ([NSUserDefaults respondsToSelector:@selector(isSharedApp)] && [NSUserDefaults isSharedApp] && sharedTweaks) {
+        tweaksRoot = sharedTweaks;
+    } else if (sharedTweaks && [fm fileExistsAtPath:[sharedTweaks stringByAppendingPathComponent:@"SharedContainer"]]) {
+        tweaksRoot = sharedTweaks;
+    } else {
+        tweaksRoot = privateTweaks ?: sharedTweaks;
+    }
+
+    if (tweaksRoot.length > 0) {
+        return [tweaksRoot stringByAppendingPathComponent:@"SharedContainer/Library/Logs/LCCrashCatcher"];
+    }
+    return kSavedLogsDir;
+}
 
 #pragma mark - Async-Signal-Safe Helpers
 
@@ -423,17 +460,18 @@ static void lccc_process_pending_crash(void) {
 
     if (logText.length == 0) return;
 
-    [fm createDirectoryAtPath:kSavedLogsDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *logsDir = lccc_resolved_logs_dir();
+    [fm createDirectoryAtPath:logsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
     NSString *bundleID = [NSBundle mainBundle].bundleIdentifier ?: @"app";
     NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
     fmt.dateFormat = @"yyyyMMdd_HHmmss";
     NSString *timestamp = [fmt stringFromDate:[NSDate date]];
     NSString *fileName = [NSString stringWithFormat:@"%@_%@.log", bundleID, timestamp];
-    NSString *destPath = [kSavedLogsDir stringByAppendingPathComponent:fileName];
+    NSString *destPath = [logsDir stringByAppendingPathComponent:fileName];
 
     [logText writeToFile:destPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    lccc_prune_old_logs(kSavedLogsDir);
+    lccc_prune_old_logs(logsDir);
 
     NSString *lowerBundle = bundleID.lowercaseString ?: @"";
     if (!g_showAlertOnNextLaunch || [lowerBundle containsString:@"tweaksettings"]) return;
