@@ -283,13 +283,6 @@ static void lccc_reload_preferences(void) {
 }
 
 static void lccc_prepare_metadata(void) {
-    NSString *tempDir = NSTemporaryDirectory();
-    NSString *pendingFile = [tempDir stringByAppendingPathComponent:@"lc_crash_pending.log"];
-    const char *pendingUTF8 = pendingFile.fileSystemRepresentation;
-    if (pendingUTF8) {
-        strncpy(g_pendingCrashPath, pendingUTF8, sizeof(g_pendingCrashPath) - 1);
-    }
-
     NSBundle *mainBundle = [NSBundle mainBundle];
     NSString *appName = mainBundle.infoDictionary[@"CFBundleDisplayName"]
         ?: mainBundle.infoDictionary[@"CFBundleName"]
@@ -298,6 +291,23 @@ static void lccc_prepare_metadata(void) {
     NSString *version = mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"?";
     NSString *build = mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"?";
     NSString *osVersion = [NSProcessInfo processInfo].operatingSystemVersionString ?: @"?";
+
+    NSString *safeBundleID = [[bundleID componentsSeparatedByCharactersInSet:
+        [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"] invertedSet]]
+        componentsJoinedByString:@"_"];
+    if (safeBundleID.length == 0) safeBundleID = @"app";
+
+    // Write directly into SharedContainer/Library/Logs/LCCrashCatcher/ so crash logs are
+    // immediately visible in LCToolsAddOn even if the crashed app can never relaunch.
+    NSString *logsDir = lccc_resolved_logs_dir();
+    [[NSFileManager defaultManager] createDirectoryAtPath:logsDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSString *pendingFile = [logsDir stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@_pending.log", safeBundleID]];
+    const char *pendingUTF8 = pendingFile.fileSystemRepresentation;
+    if (pendingUTF8) {
+        strncpy(g_pendingCrashPath, pendingUTF8, sizeof(g_pendingCrashPath) - 1);
+    }
 
     intptr_t slide = _dyld_get_image_vmaddr_slide(0);
     const struct mach_header *header = _dyld_get_image_header(0);
